@@ -119,7 +119,17 @@ sequenceDiagram
 |------|------|
 | `gk01.yaml` | ESPHome 主配置 |
 | `ir_store.h` | 动态槽位 + 映射存储库（SPIFFS） |
-| `gk01_0630_v1.1.0.bin` | 最新编译固件（v1.1.0） |
+| `secrets.yaml.example` | 密钥配置模板（复制为 secrets.yaml 并填写 WiFi 信息） |
+| `gk01_0630_v1.2.0.bin` | 最新编译固件（v1.2.0） |
+
+## 🚀 快速开始
+
+1. 复制 `secrets.yaml.example` 为 `secrets.yaml`，填写 WiFi 名称和密码
+2. 编译刷写固件（或直接刷入 release 中的 .bin）
+3. 设备启动后，在 Web 界面（设备 IP 或 `gk01.local`）填写 MQTT 地址、端口、用户名、密码
+4. 配置自动保存到 Flash，重启不丢失
+
+> ⚠️ MQTT 配置**无需**写在 secrets.yaml 中，直接在 Web 界面填写即可，修改后实时生效。
 
 ---
 
