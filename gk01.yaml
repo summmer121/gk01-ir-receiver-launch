@@ -12,13 +12,6 @@ esphome:
           ir_store::init();
           id(ts_boot_info).publish_state(String(ESP.getResetReason()).c_str());
           id(g_mqtt_connected) = false;
-          // 从 globals 动态注入 MQTT 配置到 ESPHome mqtt 组件
-          if (mqtt::global_mqtt_client != nullptr) {
-            mqtt::global_mqtt_client->set_broker_address(id(g_mqtt_broker));
-            mqtt::global_mqtt_client->set_broker_port(id(g_mqtt_port));
-            mqtt::global_mqtt_client->set_username(id(g_mqtt_user));
-            mqtt::global_mqtt_client->set_password(id(g_mqtt_pass));
-          }
           id(ti_mqtt_broker).publish_state(id(g_mqtt_broker));
           id(ti_mqtt_user).publish_state(id(g_mqtt_user));
           id(ti_mqtt_pass).publish_state(id(g_mqtt_pass));
@@ -51,11 +44,10 @@ logger:
 api:
 
 mqtt:
-  # 占位值，实际配置在 on_boot 和 set_action 中通过 set_broker_address 等方法动态注入
-  broker: "0.0.0.0"
+  broker: !secret mqtt_broker
   port: 1883
-  username: ""
-  password: ""
+  username: !secret mqtt_username
+  password: !secret mqtt_password
   discovery: false
   birth_message:
     topic: gk01/status
@@ -497,7 +489,7 @@ text_sensor:
     update_interval: never
 
 # ── text: 4.MQTT地址  5.MQTT用户名  6.MQTT密码  7.MQTT端口  13.红外码值  14.映射值/发送值 ──
-# MQTT配置使用 globals 持久化，set_action 保存到 flash 并实时更新 MQTT 连接
+# MQTT配置使用 globals 持久化，set_action 保存到 flash
 
 text:
   - platform: template
@@ -506,11 +498,7 @@ text:
     mode: text
     lambda: 'return id(g_mqtt_broker);'
     set_action:
-      - lambda: |-
-          id(g_mqtt_broker) = x;
-          if (mqtt::global_mqtt_client != nullptr) {
-            mqtt::global_mqtt_client->set_broker_address(x);
-          }
+      - lambda: 'id(g_mqtt_broker) = x;'
     icon: mdi:server-network
 
   - platform: template
@@ -519,11 +507,7 @@ text:
     mode: text
     lambda: 'return id(g_mqtt_user);'
     set_action:
-      - lambda: |-
-          id(g_mqtt_user) = x;
-          if (mqtt::global_mqtt_client != nullptr) {
-            mqtt::global_mqtt_client->set_username(x);
-          }
+      - lambda: 'id(g_mqtt_user) = x;'
     icon: mdi:account
 
   - platform: template
@@ -532,11 +516,7 @@ text:
     mode: password
     lambda: 'return id(g_mqtt_pass);'
     set_action:
-      - lambda: |-
-          id(g_mqtt_pass) = x;
-          if (mqtt::global_mqtt_client != nullptr) {
-            mqtt::global_mqtt_client->set_password(x);
-          }
+      - lambda: 'id(g_mqtt_pass) = x;'
     icon: mdi:key
 
   - platform: template
@@ -547,12 +527,7 @@ text:
     set_action:
       - lambda: |
           int p = atoi(x.c_str());
-          if (p > 0 && p < 65536) {
-            id(g_mqtt_port) = p;
-            if (mqtt::global_mqtt_client != nullptr) {
-              mqtt::global_mqtt_client->set_broker_port(p);
-            }
-          }
+          if (p > 0 && p < 65536) id(g_mqtt_port) = p;
     icon: mdi:numeric
 
   - platform: template
