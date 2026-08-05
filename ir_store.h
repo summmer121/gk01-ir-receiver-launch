@@ -306,6 +306,14 @@ namespace ir_store {
     return v;
   }
 
+  int disc_idx = 0;
+  void disc_start() { disc_idx = 0; }
+  Slot* disc_next() {
+    auto v = get_active_slots();
+    if (disc_idx >= (int)v.size()) return nullptr;
+    return v[disc_idx++];
+  }
+
   std::string slot_summary(int id) {
     Slot* s = find_slot(id);
     if (!s || !s->active) return "（未绑定）";

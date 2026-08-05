@@ -68,15 +68,6 @@ mqtt:
       - lambda: |-
           id(g_mqtt_connected) = true;
           ESP_LOGI("gk01", "MQTT CONNECTED to %s:%d", id(g_mqtt_broker).c_str(), id(g_mqtt_port));
-          for (auto* s : ir_store::get_active_slots()) {
-            std::string topic = "homeassistant/button/gk01_ir_" + std::to_string(s->id) + "/config";
-            std::string payload = "{\"name\":\"" + s->name + "\",\"command_topic\":\"gk01/ir/cmd\",\"payload_press\":\"emit:" + std::to_string(s->id) + "\",\"unique_id\":\"gk01_ir_" + std::to_string(s->id) + "\",\"device\":{\"identifiers\":[\"gk01\"],\"name\":\"GK01 IR Remote\",\"model\":\"ESP12F\",\"manufacturer\":\"ESPHome\"}}";
-            if (mqtt::global_mqtt_client != nullptr) {
-              mqtt::global_mqtt_client->publish(topic, payload, 0, true);
-            }
-          }
-          // ── 接收映射 → MQTT Discovery 文本传感器（仅 MQTT，不影响 web 界面）──
-          id(publish_map_discovery).execute();
   on_disconnect:
     then:
       - lambda: |-
@@ -283,10 +274,15 @@ remote_transmitter:
   carrier_duty_percent: 50%
 
 # ── 脚本 ────────────────────────────────────────────
+# MQTT Discovery由服务器端脚本发布(/root/.hermes/scripts/gk01_discovery.py)
+# ESP8266 TCP buffer不足以发送多条retained discovery消息
+
 interval:
-  - interval: 30s
+  - interval: 15s
     then:
-      - script.execute: publish_map_discovery
+      - lambda: |-
+          if (mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected())
+            mqtt::global_mqtt_client->publish("gk01/debug/heartbeat", "alive", 0, false);
 
 script:
   - id: do_transmit_nec
@@ -318,24 +314,60 @@ script:
       - delay: 200ms
       - output.turn_off: out_red
 
-  - id: publish_map_discovery
+  - id: publish_all_discovery
     mode: restart
     then:
       - lambda: |-
           if (mqtt::global_mqtt_client == nullptr || !mqtt::global_mqtt_client->is_connected()) return;
+          ir_store::disc_start();
+      - lambda: |-
+          auto* s = ir_store::disc_next();
+          if (s && mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected()) {
+            char t[64]; snprintf(t, sizeof(t), "homeassistant/button/gk01_ir_%d/config", s->id);
+            char p[200]; snprintf(p, sizeof(p), "{\"name\":\"%s\",\"cmd_t\":\"gk01/ir/cmd\",\"pl_prs\":\"emit:%d\",\"uniq_id\":\"gk01_ir_%d\",\"dev\":{\"ids\":[\"gk01\"]}}", s->name.c_str(), s->id, s->id);
+            mqtt::global_mqtt_client->publish(t, p, 0, true);
+          }
+      - delay: 200ms
+      - lambda: |-
+          auto* s = ir_store::disc_next();
+          if (s && mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected()) {
+            char t[64]; snprintf(t, sizeof(t), "homeassistant/button/gk01_ir_%d/config", s->id);
+            char p[200]; snprintf(p, sizeof(p), "{\"name\":\"%s\",\"cmd_t\":\"gk01/ir/cmd\",\"pl_prs\":\"emit:%d\",\"uniq_id\":\"gk01_ir_%d\",\"dev\":{\"ids\":[\"gk01\"]}}", s->name.c_str(), s->id, s->id);
+            mqtt::global_mqtt_client->publish(t, p, 0, true);
+          }
+      - delay: 200ms
+      - lambda: |-
+          auto* s = ir_store::disc_next();
+          if (s && mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected()) {
+            char t[64]; snprintf(t, sizeof(t), "homeassistant/button/gk01_ir_%d/config", s->id);
+            char p[200]; snprintf(p, sizeof(p), "{\"name\":\"%s\",\"cmd_t\":\"gk01/ir/cmd\",\"pl_prs\":\"emit:%d\",\"uniq_id\":\"gk01_ir_%d\",\"dev\":{\"ids\":[\"gk01\"]}}", s->name.c_str(), s->id, s->id);
+            mqtt::global_mqtt_client->publish(t, p, 0, true);
+          }
+      - delay: 200ms
+      - lambda: |-
+          auto* s = ir_store::disc_next();
+          if (s && mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected()) {
+            char t[64]; snprintf(t, sizeof(t), "homeassistant/button/gk01_ir_%d/config", s->id);
+            char p[200]; snprintf(p, sizeof(p), "{\"name\":\"%s\",\"cmd_t\":\"gk01/ir/cmd\",\"pl_prs\":\"emit:%d\",\"uniq_id\":\"gk01_ir_%d\",\"dev\":{\"ids\":[\"gk01\"]}}", s->name.c_str(), s->id, s->id);
+            mqtt::global_mqtt_client->publish(t, p, 0, true);
+          }
+      - delay: 300ms
+      - lambda: |-
+          if (mqtt::global_mqtt_client == nullptr || !mqtt::global_mqtt_client->is_connected()) return;
           if (ir_store::keymap.empty()) { ir_store::keymap_load_fs(); }
-          ESP_LOGI("gk01", "[map_disc] publishing %u keymap entries", (unsigned)ir_store::keymap.size());
           for (auto& kv : ir_store::keymap) {
             std::string oid;
             for (char c : kv.first) oid += ((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')) ? c : '_';
-            std::string cfg_topic = "homeassistant/sensor/gk01_map_" + oid + "/config";
-            std::string st_topic = "gk01/map/" + oid + "/state";
-            std::string payload = "{\"name\":\"" + kv.second + "\",\"state_topic\":\"" + st_topic + "\",\"unique_id\":\"gk01_map_" + oid + "\",\"icon\":\"mdi:swap-horizontal\",\"device\":{\"identifiers\":[\"gk01\"],\"name\":\"GK01 IR Remote\",\"model\":\"ESP12F\",\"manufacturer\":\"ESPHome\"}}";
-            mqtt::global_mqtt_client->publish(cfg_topic, payload, 0, true);
-            mqtt::global_mqtt_client->publish(st_topic, kv.first, 0, true);
-            delay(60);
+            char ct[96]; snprintf(ct, sizeof(ct), "homeassistant/sensor/gk01_map_%s/config", oid.c_str());
+            char st[80]; snprintf(st, sizeof(st), "gk01/map/%s/state", oid.c_str());
+            char p[200]; snprintf(p, sizeof(p), "{\"name\":\"%s\",\"stat_t\":\"%s\",\"uniq_id\":\"gk01_map_%s\",\"dev\":{\"ids\":[\"gk01\"]}}", kv.second.c_str(), st, oid.c_str());
+            mqtt::global_mqtt_client->publish(ct, p, 0, true);
+            mqtt::global_mqtt_client->publish(st, kv.first.c_str(), 0, true);
           }
-          ESP_LOGI("gk01", "[map_disc] done");
+      - delay: 200ms
+      - lambda: |-
+          if (mqtt::global_mqtt_client && mqtt::global_mqtt_client->is_connected())
+            mqtt::global_mqtt_client->publish("gk01/debug/disc_done", "ok", 0, false);
 
 # ── 输出 GPIO（不显示，仅内部使用）─────────────────────────
 output:
@@ -361,15 +393,12 @@ globals:
   - id: g_last_ir_ms
     type: uint32_t
     restore_value: no
-    initial_value: '0'
   - id: g_nec_addr
     type: uint16_t
     restore_value: no
-    initial_value: '0'
   - id: g_nec_cmd
     type: uint16_t
     restore_value: no
-    initial_value: '0'
   - id: g_last_raw_json
     type: std::string
     restore_value: no
@@ -405,7 +434,6 @@ globals:
   - id: g_ir_counter
     type: int
     restore_value: no
-    initial_value: '0'
   - id: g_mqtt_broker
     type: std::string
     restore_value: true
