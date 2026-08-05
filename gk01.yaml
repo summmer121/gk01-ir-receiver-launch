@@ -6,12 +6,19 @@ esphome:
     board_build.filesystem: spiffs
     board_build.ldscript: eagle.flash.4m1m.ld
   on_boot:
-    priority: -100
+    priority: 250
     then:
       - lambda: |-
           ir_store::init();
           id(ts_boot_info).publish_state(String(ESP.getResetReason()).c_str());
           id(g_mqtt_connected) = false;
+          // 从 globals 动态注入 MQTT 配置，覆盖 secrets 编译时值
+          if (mqtt::global_mqtt_client != nullptr) {
+            mqtt::global_mqtt_client->set_broker_address(id(g_mqtt_broker));
+            mqtt::global_mqtt_client->set_broker_port(id(g_mqtt_port));
+            if (!id(g_mqtt_user).empty()) mqtt::global_mqtt_client->set_username(id(g_mqtt_user));
+            if (!id(g_mqtt_pass).empty()) mqtt::global_mqtt_client->set_password(id(g_mqtt_pass));
+          }
           id(ti_mqtt_broker).publish_state(id(g_mqtt_broker));
           id(ti_mqtt_user).publish_state(id(g_mqtt_user));
           id(ti_mqtt_pass).publish_state(id(g_mqtt_pass));
@@ -34,7 +41,8 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
-    ssid: "GK01-Fallback"
+    ssid: "GK01-Setup"
+    password: "gk011234"
 
 captive_portal:
 
@@ -490,6 +498,7 @@ text_sensor:
 
 # ── text: 4.MQTT地址  5.MQTT用户名  6.MQTT密码  7.MQTT端口  13.红外码值  14.映射值/发送值 ──
 # MQTT配置使用 globals 持久化，set_action 保存到 flash
+# 修改MQTT配置后需重启设备，on_boot中动态注入新配置
 
 text:
   - platform: template
