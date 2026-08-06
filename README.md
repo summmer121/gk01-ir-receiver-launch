@@ -2,7 +2,7 @@
 
 基于 **ESP12F** 芯片的红外学习 + 收发器，支持 **NEC**、**RC-SWITCH**、**RAW** 协议。通过 **ESPHome API** 接入 Home Assistant，同时支持 **MQTT Discovery** 动态创建按钮与映射实体。
 
-> 核心理念：**拒绝固定槽位**，采用动态 `vector + MQTT Discovery` 实现无限实体；**拒绝学习模式状态机**，采用「自动填充 → 人工审查 → 点击保存」模式。
+> 核心理念：**拒绝固定槽位**，采用动态 `vector + MQTT Discovery` 实现无限实体；**拒绝学习模式状态机**，采用「自动填充 -> 人工审查 -> 点击保存」模式。
 
 ---
 
@@ -22,6 +22,10 @@ graph TB
         LED_R["🔴 红灯 GPIO12<br/>发送指示"]
     end
 
+    subgraph Server["🖥️ 服务器"]
+        DISC["gk01_discovery.py<br/>MQTT Discovery 发布<br/>(每2分钟)"]
+    end
+
     subgraph HA["🏠 Home Assistant"]
         API["ESPHome 集成<br/>(原生实体)"]
         MQTT["MQTT 集成<br/>(动态发现)"]
@@ -32,7 +36,8 @@ graph TB
     RX --> STORE
     RX -.触发.-> LED_Y
     STORE -->|API| API
-    STORE -->|"homeassistant/+/config<br/>retained discovery"| MQTT
+    STORE -->|状态话题| DISC
+    DISC -->|homeassistant/+/config<br/>retained discovery| MQTT
     MQTT --> AUTO
     API -.下发指令.-> TX
     MQTT -.下发指令.-> TX
@@ -41,6 +46,7 @@ graph TB
 
     style GK01 fill:#1a2332,stroke:#00d9ff,color:#fff
     style HA fill:#18bcf2,stroke:#fff,color:#fff
+    style Server fill:#2d5a1f,stroke:#4caf50,color:#fff
     style Remote fill:#2d2d2d,stroke:#888,color:#fff
 ```
 
@@ -52,11 +58,12 @@ graph TB
 |------|------|
 | 红外接收 | GPIO5，支持 NEC / RC-SWITCH / RAW，自动识别协议 |
 | 红外发射 | GPIO14，38kHz 载波，支持 NEC 和 RAW 发射 |
-| 自定义映射 | 接收红外码 → 映射自定义值 → 写入 keymap → 作为独立实体显示并触发 HA 自动化 |
-| 动态学习 | 接收信号 → 填写名称 → 学习发送写入 → HA 自动创建按钮实体 |
-| MQTT Discovery | 学习按钮 + 接收映射均通过 `homeassistant/+/config` 自动注册到 HA，**无数量上限** |
-| MQTT 配置持久化 | 地址/端口/用户名/密码保存到 Flash，重启不丢失 |
-| 周期补发兜底 | `script + 30s interval` 周期重发 retained discovery，断网重连/重启自动恢复全部实体 |
+| 自定义映射 | 接收红外码 -> 映射自定义值 -> 写入 keymap -> 作为独立实体显示并触发 HA 自动化 |
+| 动态学习 | 接收信号 -> 填写名称 -> 学习发送写入 -> HA 自动创建按钮实体 |
+| MQTT Discovery | 学习按钮 + 接收映射由服务器端脚本 `gk01_discovery.py` 每2分钟发布，**无数量上限** |
+| MQTT 配置持久化 | 地址/端口/用户名/密码保存到 Flash (globals + restore_value)，重启不丢失 |
+| MQTT 动态注入 | `on_boot priority=250` 在 MQTT 组件初始化前从 globals 读取配置并注入，覆盖编译时 secrets |
+| AP 配网模式 | WiFi 连接失败自动开启 AP 热点 `GK01-Setup`（无密码），通过 captive_portal 配网 |
 | 状态指示 | 黄灯 = 接收信号，红灯 = 发送信号 |
 | 名称查重 | 接收映射值与发送按键名**全局唯一**，重名时拒绝写入并提示「名称重复」 |
 
@@ -98,6 +105,7 @@ sequenceDiagram
     participant G as 📡 GK01
     participant W as 🖥️ Web/HA 界面
     participant U as 👤 用户
+    participant S as 🖥️ 服务器脚本
     participant H as 🏠 HA 实体
 
     R->>G: 按键发射红外
@@ -106,8 +114,9 @@ sequenceDiagram
     U->>W: 在「映射值」输入名称<br/>(如 客厅灯)
     U->>W: 点击「接收映射写入」<br/>或「学习发送写入」
     W->>G: 写入 SPIFFS
-    G->>H: MQTT Discovery 注册实体
-    Note over H: 实体立即出现<br/>(无「映射」前缀)
+    G->>S: 状态话题更新
+    S->>H: MQTT Discovery 注册实体 (每2分钟)
+    Note over H: 实体出现<br/>(无「映射」前缀)
     U->>H: 删除时实体自动消失
 ```
 
@@ -119,7 +128,7 @@ sequenceDiagram
 |------|------|
 | `gk01.yaml` | ESPHome 主配置 |
 | `ir_store.h` | 动态槽位 + 映射存储库（SPIFFS） |
-| `gk01_0630_v1.1.0.bin` | 最新编译固件（v1.1.0） |
+| `secrets.yaml.example` | 密钥配置模板 |
 
 ---
 
@@ -150,22 +159,22 @@ sequenceDiagram
 
 ### 接收映射（触发 HA 自动化）
 
-1. 按遥控器 → 红外码自动填入「红外码值」
+1. 按遥控器 -> 红外码自动填入「红外码值」
 2. 在「映射值」输入自定义名称（如 `客厅灯`）
 3. 点击「接收映射写入」
 4. HA 中出现同名独立实体，后续收到该红外码即可触发自动化
 
 ### 学习发送按键（HA 中生成按钮）
 
-1. 按遥控器 → 红外码自动填入「红外码值」
+1. 按遥控器 -> 红外码自动填入「红外码值」
 2. 在「映射值」输入按钮名称（如 `空调开关`）
 3. 点击「学习发送写入」
 4. HA 自动出现同名按钮，点击即可发射该红外信号
 
 ### 删除
 
-- 「删除发送按键」：填红外码或名称 → 删除并清除 HA 实体
-- 「删除映射」：填红外码或映射值 → 删除 keymap
+- 「删除发送按键」：填红外码或名称 -> 删除并清除 HA 实体
+- 「删除映射」：填红外码或映射值 -> 删除 keymap
 
 ---
 
@@ -173,11 +182,36 @@ sequenceDiagram
 
 ### 方式一：ESPHome 集成（API）
 
-HA 设置 → 集成 → 添加 ESPHome → 输入设备 IP → 自动发现所有实体
+HA 设置 -> 集成 -> 添加 ESPHome -> 输入设备 IP -> 自动发现所有原生实体
 
 ### 方式二：MQTT 集成（动态按钮 / 映射）
 
-确保 HA 已配置 MQTT 集成。学习按钮与接收映射均自动通过 `homeassistant/+/gk01_*/config` 注册，并由 30s interval 周期补发兜底。
+确保 HA 已配置 MQTT 集成。学习按钮与接收映射由服务器端脚本 `gk01_discovery.py` 每2分钟通过 `homeassistant/+/gk01_*/config` 发布 retained discovery 消息。
+
+> ⚠️ **ESP8266 限制**：由于 ESP8266 AsyncMqttClient TCP 发送 buffer 约536字节，无法连续发送多条 retained discovery 消息。因此 MQTT Discovery 由服务器端脚本代发，而非设备自身。
+
+---
+
+## ⚙️ MQTT 配置说明
+
+MQTT 配置通过 Web 界面修改，保存到 Flash（globals + restore_value），重启后由 `on_boot`（priority=250）在 MQTT 组件初始化前动态注入。
+
+**修改流程：**
+1. Web 界面修改 MQTT 地址/端口/用户名/密码
+2. 点击「重启设备」
+3. 设备重启后用新配置连接 MQTT
+
+> 注意：修改 MQTT 配置后必须重启设备才能生效。on_boot 会在 MQTT 组件 setup 之前注入新配置。
+
+---
+
+## 📡 AP 配网模式
+
+WiFi 连接失败时自动开启 AP 热点：
+
+- **AP 名称**：`GK01-Setup`
+- **密码**：无（开放网络）
+- **配网方式**：连接 AP 后自动弹出 captive portal，或在浏览器访问 `192.168.4.1`
 
 ---
 
@@ -188,7 +222,7 @@ esphome compile gk01.yaml
 esphome upload --device gk01.local gk01.yaml
 ```
 
-或直接用 **ESPHome Web** 刷入 `gk01_0630_v1.1.0.bin`：
+或直接用 **ESPHome Web** 刷入固件 bin：
 https://web.esphome.io/
 
 > ⚠️ **Docker 用户注意**：ESPHome 容器若把 `/mnt/media/docker/esphome` 挂载到 `/config`，则必须在容器内子目录路径编译：`cd /config/gk01 && esphome compile gk01.yaml`，否则会编译到根目录的废弃版本。
@@ -199,6 +233,7 @@ https://web.esphome.io/
 
 | 版本 | 时间 | 说明 |
 |------|------|------|
+| `v1.3.2` | 2026-08-06 | 服务器端 MQTT Discovery，AP 配网模式，MQTT 动态配置注入，Mosquitto 认证支持 |
 | `gk01_0630_v1.2.0.bin` | 2026-06-30 | 接收映射值与发送按键名全局查重，禁止重名 |
 | `gk01_0630_v1.1.0.bin` | 2026-06-30 | 映射实体名去掉「映射」前缀，仅保留名称；同步最新 OTA 固件 |
 | `gk01_0629_0007.bin` | 2026-06-29 | API 接入 + MQTT 持久化 + 红黄灯指示 + 动态学习 |

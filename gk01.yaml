@@ -42,7 +42,6 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: "GK01-Setup"
-    password: "gk011234"
 
 captive_portal:
 
